@@ -164,6 +164,7 @@ void UOdinClientComponent::OnRoomJoinSuccessHandler(UOdinRoom* OdinRoom, FOdinJo
 	UOdinFunctionLibrary::LinkEncoderToRoom(Encoder, OdinRoom);
 
 	Capture->StartCapturingAudio();
+	UE_LOG(LogTemp, Log, TEXT("Successfully joined OdinRoom %s."), *OdinRoom->GetOdinRoomName());
 }
 
 void UOdinClientComponent::OnRoomErrorHandler(UOdinRoom* OdinRoom, FOdinError Data)
@@ -271,6 +272,9 @@ void UOdinClientComponent::ConnectToOdin(FGuid PlayerId)
 		UE_LOG(LogTemp, Error, TEXT("Failed to initiate the ODIN connection."));
 		DisconnectFromOdin();
 		Room = nullptr;
+	}else
+	{
+		UE_LOG(LogTemp, Log, TEXT("Initializing ODIN connection."));
 	}
 }
 
