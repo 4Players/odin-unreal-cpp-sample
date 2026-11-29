@@ -1,4 +1,4 @@
-/* Copyright (c) 2020-2026 4Players GmbH. All rights reserved. */
+﻿/* Copyright (c) 2020-2026 4Players GmbH. All rights reserved. */
 
 #include "OdinAudio/OdinDatagramProcessingThread.h"
 
@@ -10,14 +10,19 @@
 #include "HAL/RunnableThread.h"
 #include "HAL/Event.h"
 
-FOdinDatagramProcessingThread::FOdinDatagramProcessingThread()
+FOdinDatagramProcessingThread::FOdinDatagramProcessingThread(const float InPushFrequencyInMs)
     : bIsRunning(false)
-    , PushEvent(nullptr)
-    , PushFrequencyInMs(10)
+    // lives as long as this object: the network thread triggers it, also before the thread runs and while it exits
+    , PushEvent(FGenericPlatformProcess::GetSynchEventFromPool())
+    , PushFrequencyInMs(InPushFrequencyInMs)
 {
 }
 
-FOdinDatagramProcessingThread::~FOdinDatagramProcessingThread() = default;
+FOdinDatagramProcessingThread::~FOdinDatagramProcessingThread()
+{
+    Exit();
+    FGenericPlatformProcess::ReturnSynchEventToPool(PushEvent);
+}
 
 void FOdinDatagramProcessingThread::LinkDecoderToPeer(OdinDecoder* DecoderHandle, OdinRoom* TargetRoom, const uint32 PeerId, uint64 ChannelMask)
 {
@@ -26,15 +31,13 @@ void FOdinDatagramProcessingThread::LinkDecoderToPeer(OdinDecoder* DecoderHandle
     if (DecoderHandle && TargetRoom) {
         if (!bIsRunning) {
             bIsRunning = true;
-            PushEvent  = FGenericPlatformProcess::GetSynchEventFromPool();
-            check(PushEvent);
             Thread.Reset(FRunnableThread::Create(this, TEXT("OdinDatagramProcessingThread"), 0, TPri_TimeCritical));
         }
 
         FScopeLock                  RegisterDecoderLock(&DecoderHandlesCS);
         TMap<OdinDecoder*, uint64>& OdinDecoders = RegisteredDecoderHandles.FindOrAdd(TPair<OdinRoom*, uint32>(TargetRoom, PeerId));
         OdinDecoders.Add(DecoderHandle, ChannelMask);
-        ODIN_LOG(Verbose, "Linking Odin Decoder %p to Room Handle %p and Peer Id %u with ChannelMask %llu", DecoderHandle, TargetRoom, PeerId, ChannelMask);
+        ODIN_LOG(VeryVerbose, "Linking Odin Decoder %p to Room Handle %p and Peer Id %u with ChannelMask %llu", DecoderHandle, TargetRoom, PeerId, ChannelMask);
 
     } else {
         ODIN_LOG(Error, "Linking Odin Decoder requires valid internal Decoder Handle and Room Handle.");
@@ -61,8 +64,8 @@ void FOdinDatagramProcessingThread::UnlinkDecoder(const OdinDecoder* DecoderHand
             }
         }
 
-        ODIN_LOG(Verbose, "Deregistered %d Decoders", RemovedDecoders);
-        ODIN_LOG(Verbose, "Number of registered decoder handles: %d", RegisteredDecoderHandles.Num());
+        ODIN_LOG(VeryVerbose, "Deregistered %d Decoders", RemovedDecoders);
+        ODIN_LOG(VeryVerbose, "Number of registered decoder handles: %d", RegisteredDecoderHandles.Num());
     }
 }
 
@@ -108,6 +111,8 @@ void FOdinDatagramProcessingThread::HandleDatagram(OdinRoom* RoomHandle, uint32 
         FOdinDatagramEvent{.Handle = RoomHandle, .PeerId = PeerId, .ChannelMask = ChannelMask, .SsrcId = SsrcId, .Datagram = MoveTemp(Datagram)};
 
     DatagramQueue.Enqueue(MoveTemp(EventData));
+    // hand it to the decoders right away instead of on the next poll, which would delay the voice by up to PushFrequencyInMs
+    PushEvent->Trigger();
 }
 
 uint32 FOdinDatagramProcessingThread::Run()
@@ -123,8 +128,7 @@ uint32 FOdinDatagramProcessingThread::Run()
                 TRACE_CPUPROFILER_EVENT_SCOPE(FOdinDatagramProcessingThread - Single Datagram Processing)
                 if (const UOdinSubsystem* OdinSubsystem = UOdinSubsystem::Get()) {
                     if (OdinSubsystem->IsRoomRegistered(DatagramEvent.Handle)) {
-                        for (OdinDecoder* Decoder :
-                             OdinSubsystem->GetDecoderHandlesFor(DatagramEvent.Handle, DatagramEvent.PeerId, DatagramEvent.ChannelMask)) {
+                        for (OdinDecoder* Decoder : GetDecoderHandlesFor(DatagramEvent.Handle, DatagramEvent.PeerId, DatagramEvent.ChannelMask)) {
                             {
                                 TRACE_CPUPROFILER_EVENT_SCOPE(FOdinDatagramProcessingThread - decoder_push)
                                 const OdinError Result = odin_decoder_push(Decoder, DatagramEvent.Datagram.GetData(), DatagramEvent.Datagram.Num());
@@ -149,16 +153,8 @@ void FOdinDatagramProcessingThread::Exit()
     }
 
     bIsRunning = false;
-
-    if (PushEvent) {
-        PushEvent->Trigger();
-    }
+    PushEvent->Trigger();
     if (Thread.IsValid()) {
         Thread->WaitForCompletion();
-    }
-
-    if (PushEvent) {
-        FGenericPlatformProcess::ReturnSynchEventToPool(PushEvent);
-        PushEvent = nullptr;
     }
 }
