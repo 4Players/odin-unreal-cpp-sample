@@ -79,6 +79,7 @@ void UOdinClientComponent::OnPeerJoinedHandler(UOdinRoom* OdinRoom, FOdinPeerJoi
 	FSoundAttenuationSettings AttenuationSettings;
 	AttenuationSettings.bSpatialize = true;
 	AttenuationSettings.bAttenuate = true;
+	AttenuationSettings.FalloffDistance = 1500.0f;
 	// Add further attenuation settings here
 	Synth->AdjustAttenuation(AttenuationSettings);
 	Synth->Activate();
