@@ -4,6 +4,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/Character.h"
 #include "Engine/World.h"
+#include "EnhancedInputComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "OdinFunctionLibrary.h"
 #include "OdinJsonObject.h"
 #include "OdinGameInstance.h"
@@ -13,6 +15,7 @@
 #include "OdinAudio/OdinEncoder.h"
 #include "OdinAudio/OdinPipeline.h"
 #include "OdinAudio/OdinSynthComponent.h"
+#include "OdinAudio/Effects/OdinMuteEffect.h"
 
 UOdinClientComponent::UOdinClientComponent()
 {
@@ -80,7 +83,8 @@ void UOdinClientComponent::OnPeerJoinedHandler(UOdinRoom* OdinRoom, FOdinPeerJoi
 	Synth->AdjustAttenuation(AttenuationSettings);
 	Synth->Activate();
 
-	UE_LOG(LogTemp, Log, TEXT("Added ODIN playback for peer %s."), *PeerData.user_id);
+	UE_LOG(LogTemp, Log, TEXT("Added ODIN playback for peer %lld (PlayerId %s) on character %s."), PeerData.peer_id,
+		*PlayerId.ToString(), *Character->GetName());
 }
 
 void UOdinClientComponent::OnPeerLeftHandler(UOdinRoom* OdinRoom, FOdinPeerLeft PeerData)
@@ -160,6 +164,10 @@ void UOdinClientComponent::OnRoomJoinSuccessHandler(UOdinRoom* OdinRoom, FOdinJo
 		return;
 	}
 
+	// Last in the pipeline, so APM and VAD keep processing the microphone signal while muted.
+	MuteEffect = Pipeline->AppendMuteEffect();
+	ApplyMuteState();
+
 	Encoder->SetAudioGenerator(Capture);
 	UOdinFunctionLibrary::LinkEncoderToRoom(Encoder, OdinRoom);
 
@@ -187,6 +195,7 @@ void UOdinClientComponent::CleanupLocalAudio()
 		UOdinFunctionLibrary::UnlinkEncoderFromRoom(Encoder);
 		UOdinEncoder::FreeEncoder(Encoder);
 	}
+	MuteEffect = nullptr;
 	Encoder = nullptr;
 	Capture = nullptr;
 }
@@ -242,6 +251,8 @@ void UOdinClientComponent::ConnectToOdin(FGuid PlayerId)
 		UE_LOG(LogTemp, Error, TEXT("Generate room token failed. Please check the Access Key."));
 		return;
 	}
+
+	BindMuteAction();
 
 	DisconnectFromOdin();
 	if (IsValid(Room))
@@ -309,4 +320,43 @@ void UOdinClientComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 	Room = nullptr;
 	Super::EndPlay(EndPlayReason);
+}
+
+void UOdinClientComponent::SetMuteAction(UInputAction* NewAction)
+{
+	MuteAction = NewAction;
+	BindMuteAction();
+}
+
+void UOdinClientComponent::SetMuted(bool bMuted)
+{
+	bIsMuted = bMuted;
+	ApplyMuteState();
+}
+
+void UOdinClientComponent::ApplyMuteState()
+{
+	if (IsValid(MuteEffect))
+	{
+		MuteEffect->MuteFlag = bIsMuted ? EOdinMuteEffectOptions::ODIN_EFFECT_TOGGLE_ON : EOdinMuteEffectOptions::ODIN_EFFECT_TOGGLE_OFF;
+	}
+}
+
+void UOdinClientComponent::BindMuteAction()
+{
+	const APlayerController* PlayerController = Cast<APlayerController>(GetOwner());
+	UEnhancedInputComponent* Input = PlayerController ? Cast<UEnhancedInputComponent>(PlayerController->InputComponent) : nullptr;
+	if (!Input)
+	{
+		return;
+	}
+	if (MuteBindingHandle != INDEX_NONE)
+	{
+		Input->RemoveBindingByHandle(MuteBindingHandle);
+		MuteBindingHandle = INDEX_NONE;
+	}
+	if (MuteAction)
+	{
+		MuteBindingHandle = Input->BindAction(MuteAction, ETriggerEvent::Started, this, &UOdinClientComponent::ToggleMute).GetHandle();
+	}
 }

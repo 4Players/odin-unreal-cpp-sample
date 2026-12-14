@@ -10,7 +10,9 @@
 class UOdinAudioCapture;
 class UOdinDecoder;
 class UOdinEncoder;
+class UOdinMuteEffect;
 class UOdinSynthComponent;
+class UInputAction;
 
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
 class ODINUNREALCPPSAMPLE_API UOdinClientComponent : public UActorComponent
@@ -32,6 +34,23 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Odin")
 	void DisconnectFromOdin();
 
+	/** Input action that toggles the microphone mute. It must be mapped in an active input mapping context. */
+	UPROPERTY(EditAnywhere, BlueprintSetter = SetMuteAction, Category = "Odin|Mute")
+	TObjectPtr<UInputAction> MuteAction;
+
+	/** Replace the input action that toggles the microphone mute. */
+	UFUNCTION(BlueprintCallable, BlueprintSetter, Category = "Odin|Mute")
+	void SetMuteAction(UInputAction* NewAction);
+
+	UFUNCTION(BlueprintCallable, Category = "Odin|Mute")
+	void SetMuted(bool bMuted);
+
+	UFUNCTION(BlueprintCallable, Category = "Odin|Mute")
+	void ToggleMute() { SetMuted(!bIsMuted); }
+
+	UFUNCTION(BlueprintPure, Category = "Odin|Mute")
+	bool IsMuted() const { return bIsMuted; }
+
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -50,6 +69,15 @@ protected:
 private:
 	void CleanupLocalAudio();
 	void CleanupPeerAudio(int64 PeerId);
+	void BindMuteAction();
+	void ApplyMuteState();
+
+	bool bIsMuted = false;
+	int32 MuteBindingHandle = INDEX_NONE;
+
+	// The pipeline does not keep custom effects alive.
+	UPROPERTY(Transient)
+	UOdinMuteEffect* MuteEffect = nullptr;
 
 	UPROPERTY(Transient)
 	UOdinRoom* Room = nullptr;
