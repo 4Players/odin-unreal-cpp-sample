@@ -512,10 +512,8 @@ void UOdinRoom::ApplyPositionsToEncoder(OdinEncoder *Encoder) const
         return;
     }
     for (const TPair<uint8, FOdinPosition> &Entry : Positions) {
-        // the native library before 2.2.9 aborts on a coordinate that is not a number, the room sends it as 0
-        auto               Sanitize = [](const float Value) { return FMath::IsNaN(Value) ? 0.0f : Value; };
-        const OdinPosition Position{Sanitize(Entry.Value.x), Sanitize(Entry.Value.y), Sanitize(Entry.Value.z)};
-        const OdinError    Result = odin_encoder_set_position(Encoder, static_cast<uint64>(1) << Entry.Key, &Position);
+        const OdinPosition Position = Entry.Value;
+        const OdinError    Result   = odin_encoder_set_position(Encoder, static_cast<uint64>(1) << Entry.Key, &Position);
         if (Result == ODIN_ERROR_ARGUMENT_INVALID_HANDLE) {
             // freed while still linked, the push thread removes the link
             ODIN_LOG(Verbose, "Room positions not set on the freed encoder %p", Encoder);
@@ -994,7 +992,8 @@ void UOdinRoom::RemoveSocketsForPeer(const int64 PeerId)
             // sockets stay open, since the native layer reuses their address when a peer with
             // the recycled id opens its sockets; only the wrapper is released and a fresh one is
             // created lazily for the next message
-            if (!Socket->GetSocketInfo().IsInbound) {
+            // the direction is known from the creation; the native socket may be gone already when the room is closing
+            if (!Socket->GetLastSocketInfo().IsInbound) {
                 Socket->ResetSocket();
             }
             It.RemoveCurrent();
